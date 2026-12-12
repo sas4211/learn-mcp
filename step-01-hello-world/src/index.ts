@@ -63,7 +63,7 @@ function createServer() {
   return server
 }
 
-module.exports = {
+export default {
   fetch: function (request, env, ctx) {
     return createMcpHandler(createServer)(request)
   },

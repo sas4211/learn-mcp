@@ -4,9 +4,9 @@
 // Server is stateless - factory builds fresh McpServer per request
 // Notes stored in Workers KV namespace, never in Worker memory
 
-const { createMcpHandler } = require('@modelcontextprotocol/server')
-const { McpServer } = require('@modelcontextprotocol/server')
-const { z } = require('zod')
+import { createMcpHandler } from '@modelcontextprotocol/server'
+import { McpServer } from '@modelcontextprotocol/server'
+import { z } from 'zod'
 
 function createServer() {
   const server = new McpServer({
@@ -213,7 +213,7 @@ function generateCursor(items) {
 }
 
 // Omit env from module scope - factory builds fresh per request
-module.exports = {
+export default {
   fetch: function (request, env, ctx) {
     return createMcpHandler(createServer)(request)
   },

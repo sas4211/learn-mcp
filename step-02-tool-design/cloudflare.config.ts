@@ -16,10 +16,5 @@ export default {
     "assets": {
       "notFoundHandling": "single-page-application"
     }
-  },
-  kv: {
-    bindings: {
-      NOTES: NOTES_KV_NAMESPACE
-    }
   }
 } satisfies CloudflareConfig;
