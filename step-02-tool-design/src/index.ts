@@ -1,201 +1,221 @@
-// Minimal MCP server for step 02-tool-design
+// Notes MCP server for step 02-tool-design
 // Uses Cloudflare's createMcpHandler with MCP SDK v2
-// Four notes tools: list_notes, get_note, create_note, delete_note
+// Four tools: list_notes, get_note, create_note, delete_note
+// Notes stored in Workers KV (NOTES binding), not in Worker memory
 // Server is stateless - factory builds fresh McpServer per request
-// Notes stored in Workers KV namespace, never in Worker memory
 
-import { createMcpHandler } from '@modelcontextprotocol/server'
-import { McpServer } from '@modelcontextprotocol/server'
-import { z } from 'zod'
+const { createMcpHandler } = require('@modelcontextprotocol/server')
+const { McpServer } = require('@modelcontextprotocol/server')
+const { z } = require('zod')
 
-function createServer() {
+// KV key prefix for notes
+const NOTE_PREFIX = 'note:'
+
+function createServer(env) {
   const server = new McpServer({
     name: 'learn-mcp-step-02',
     version: '2026-07-28',
   })
 
-  // list_notes: returns all notes for the authenticated company
+  // list_notes: returns paginated list of note summaries
   server.registerTool('list_notes', {
-    description: 'List all notes, optionally filtered by cursor and limit',
+    description: 'List all notes with optional pagination. Returns note summaries with ID, title, and creation date.',
     inputSchema: z.object({
-      cursor: z.string().optional().cursor(), // opaque cursor for pagination
-      limit: z.number().int().positive().optional().default(20).max(100),
+      limit: z.number().int().positive().max(100).optional().default(20).describe('Maximum number of notes to return (1-100)'),
+      cursor: z.string().optional().describe('Pagination cursor from a previous call'),
     }),
     outputSchema: z.object({
       notes: z.array(z.object({
         id: z.string(),
-        org_id: z.string(),
-        user_id: z.string(),
         title: z.string(),
-        body: z.string(),
-        created_at: z.string(),
+        createdAt: z.string(),
       })),
-      next_cursor: z.string().optional(),
+      nextCursor: z.string().optional(),
     }),
-    readOnlyHint: true,
-    handler: async function (args, env) {
-      const notesNamespace = env.NOTES
-      let query = ''
-      if (args.cursor) {
-        query = `cursor=${args.cursor}&`
+    annotations: {
+      readOnlyHint: true,
+    },
+    handler: async function (args, { env }) {
+      const limit = args.limit || 20
+      const cursor = args.cursor as string | undefined
+
+      // List keys from KV with pagination
+      const listOptions: any = { prefix: NOTE_PREFIX, limit: limit + 1 }
+      if (cursor) {
+        listOptions.cursor = cursor
       }
-      query += `limit=${args.limit ?? 20}`
-      const result = await notesNamespace.get(`${query}`, { type: 'json' })
-      if (!result || !result.notes) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'No notes found.',
-            },
-          ],
-          // structuredContent for code/ UI readers
-          structuredContent: {
-            notes: [],
-            next_cursor: null,
-          },
+
+      const kvList = await env.NOTES.list(listOptions)
+      const keys = kvList.keys
+
+      const notes = []
+      let nextCursor = undefined
+
+      for (let i = 0; i < Math.min(keys.length, limit); i++) {
+        const key = keys[i].name
+        const noteData = await env.NOTES.get(key, { type: 'json' })
+        if (noteData) {
+          notes.push({
+            id: noteData.id,
+            title: noteData.title,
+            createdAt: noteData.createdAt,
+          })
         }
       }
+
+      if (keys.length > limit) {
+        nextCursor = kvList.cursor
+      }
+
       return {
         content: [
           {
             type: 'text',
-            text: `Found ${result.notes.length} note${result.notes.length !== 1 ? 's' : ''}.`,
+            text: notes.length === 0
+              ? 'No notes found.'
+              : `Found ${notes.length} note(s):\n${notes.map(n => `- ${n.id}: ${n.title} (${n.createdAt})`).join('\n')}`,
           },
         ],
         structuredContent: {
-          notes: result.notes,
-          next_cursor: result.next_cursor,
+          notes,
+          nextCursor,
         },
       }
     },
   })
 
-  // get_note: returns one note by ID
+  // get_note: returns a single note by ID
   server.registerTool('get_note', {
-    description: 'Get a single note by its ID',
+    description: 'Get a single note by its ID. Returns the full note content.',
     inputSchema: z.object({
-      id: z.string().uuid().describe('The note ID (UUID format)'),
+      id: z.string().min(1).max(64).describe('The note ID to retrieve'),
     }),
     outputSchema: z.object({
-      note: z.object({
-        id: z.string(),
-        org_id: z.string(),
-        user_id: z.string(),
-        title: z.string(),
-        body: z.string(),
-        created_at: z.string(),
-      }),
+      id: z.string(),
+      title: z.string(),
+      content: z.string(),
+      createdAt: z.string(),
+      updatedAt: z.string(),
     }),
-    readOnlyHint: true,
-    handler: async function (args, env) {
-      const notesNamespace = env.NOTES
-      const result = await notesNamespace.get(`note:${args.id}`, { type: 'json' })
-      if (!result) {
+    annotations: {
+      readOnlyHint: true,
+    },
+    handler: async function (args, { env }) {
+      const key = `${NOTE_PREFIX}${args.id}`
+      const noteData = await env.NOTES.get(key, { type: 'json' })
+
+      if (!noteData) {
         return {
           content: [
             {
               type: 'text',
-              text: `Note with ID ${args.id} not found.`,
+              text: `Note not found: ${args.id}. Use list_notes to see available notes.`,
             },
           ],
-          structuredContent: {
-            note: null,
-          },
+          isError: true,
         }
       }
+
       return {
         content: [
           {
             type: 'text',
-            text: `Note: ${result.title || result.body?.substring(0, 50) || ''}`,
+            text: `Note: ${noteData.title}\n\n${noteData.content}`,
           },
         ],
-        structuredContent: {
-          note: result,
-        },
+        structuredContent: noteData,
       }
     },
   })
 
-  // create_note: creates a new note with a title and body
+  // create_note: creates a new note
   server.registerTool('create_note', {
-    description: 'Create a new note with a title and body',
+    description: 'Create a new note with a title and content. Returns the created note with its ID.',
     inputSchema: z.object({
-      title: z.string().min(1).max(200).describe('Note title (1-200 chars)'),
-      body: z.string().optional().describe('Note body (optional, markdown supported)'),
-      user_id: z.string().optional().describe('User ID who created the note'),
+      title: z.string().min(1).max(128).describe('Title of the note'),
+      content: z.string().min(1).max(10000).describe('Content of the note'),
+      tags: z.array(z.string().min(1).max(32)).max(10).optional().default([]).describe('Optional tags for the note'),
     }),
     outputSchema: z.object({
-      note: z.object({
-        id: z.string(),
-        org_id: z.string(),
-        user_id: z.string(),
-        title: z.string(),
-        body: z.string(),
-        created_at: z.string(),
-      }),
+      id: z.string(),
+      title: z.string(),
+      content: z.string(),
+      tags: z.array(z.string()),
+      createdAt: z.string(),
+      updatedAt: z.string(),
     }),
-    destructiveHint: false,
-    readOnlyHint: false,
-    handler: async function (args, env) {
-      const notesNamespace = env.NOTES
-      const note = {
-        id: crypto.randomUUID(),
-        org_id: env.ORG_ID || 'default',
-        user_id: args.user_id || 'anonymous',
+    annotations: {
+      destructiveHint: false,
+    },
+    handler: async function (args, { env }) {
+      const id = crypto.randomUUID()
+      const now = new Date().toISOString()
+
+      const noteData = {
+        id,
         title: args.title,
-        body: args.body || '',
-        created_at: new Date().toISOString(),
+        content: args.content,
+        tags: args.tags || [],
+        createdAt: now,
+        updatedAt: now,
       }
-      // Store in KV with key based on note ID
-      await notesNamespace.put(`note:${note.id}`, note, { type: 'json' })
-      // Also store an index key for listing
-      await notesNamespace.put(`note_index:${note.id}`, { title: note.title, created_at: note.created_at }, { type: 'json' })
+
+      const key = `${NOTE_PREFIX}${id}`
+      await env.NOTES.put(key, JSON.stringify(noteData))
 
       return {
         content: [
           {
             type: 'text',
-            text: `Note created: "${note.title}"`,
+            text: `Created note "${args.title}" with ID: ${id}`,
           },
         ],
-        structuredContent: {
-          note,
-        },
+        structuredContent: noteData,
       }
     },
   })
 
   // delete_note: deletes a note by ID
   server.registerTool('delete_note', {
-    description: 'Delete a note by its ID',
+    description: 'Delete a note by its ID. This action cannot be undone.',
     inputSchema: z.object({
-      id: z.string().uuid().describe('The note ID to delete (UUID format)'),
+      id: z.string().min(1).max(64).describe('The note ID to delete'),
     }),
     outputSchema: z.object({
-      success: z.boolean(),
-      deletedNoteId: z.string(),
+      deleted: z.boolean(),
+      id: z.string(),
     }),
-    destructiveHint: true,
-    readOnlyHint: false,
-    handler: async function (args, env) {
-      const notesNamespace = env.NOTES
-      // Delete the note
-      await notesNamespace.delete(`note:${args.id}`)
-      // Also delete the index entry
-      await notesNamespace.delete(`note_index:${args.id}`)
+    annotations: {
+      destructiveHint: true,
+    },
+    handler: async function (args, { env }) {
+      const key = `${NOTE_PREFIX}${args.id}`
+      const noteData = await env.NOTES.get(key, { type: 'json' })
+
+      if (!noteData) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Note not found: ${args.id}. Use list_notes to see available notes.`,
+            },
+          ],
+          isError: true,
+        }
+      }
+
+      await env.NOTES.delete(key)
 
       return {
         content: [
           {
             type: 'text',
-            text: `Note ${args.id} deleted successfully.`,
+            text: `Deleted note: ${noteData.title} (${args.id})`,
           },
         ],
         structuredContent: {
-          success: true,
-          deletedNoteId: args.id,
+          deleted: true,
+          id: args.id,
         },
       }
     },
@@ -204,17 +224,8 @@ function createServer() {
   return server
 }
 
-// Helper: generate cursor for pagination
-function generateCursor(items) {
-  // Simple base64-encoded last timestamp for cursor-based pagination
-  const last = items[items.length - 1]
-  if (!last) return null
-  return Buffer.from(last.created_at).toString('base64')
-}
-
-// Omit env from module scope - factory builds fresh per request
 export default {
   fetch: function (request, env, ctx) {
-    return createMcpHandler(createServer)(request)
+    return createMcpHandler(() => createServer(env))(request)
   },
 }

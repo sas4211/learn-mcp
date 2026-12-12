@@ -1,0 +1,6 @@
+# Copy to .dev.vars and fill in your values
+# Run: cp .dev.vars.example .dev.vars
+
+# Workers KV namespace binding for notes (created with: npx cf kv namespaces create learn-mcp-step-02-notes)
+# The ID will be shown after creation - put it in cloudflare.config.ts
+# For local development, KV is simulated in-memory

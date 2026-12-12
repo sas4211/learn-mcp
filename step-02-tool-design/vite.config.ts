@@ -2,13 +2,11 @@ import { defineConfig } from 'vite'
 import { cloudflare } from '@cloudflare/vite-plugin'
 
 export default defineConfig({
-  plugins: [cloudflare({
-    viteEnvironment: { name: 'worker' }
-  })],
+  plugins: [cloudflare()],
   build: {
     rollupOptions: {
       input: {
-        worker: 'src/index.ts'
+        index: 'src/index.ts'
       }
     }
   }

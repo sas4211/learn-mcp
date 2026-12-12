@@ -1,7 +1,7 @@
 # Step 02: Tool Design - Notes
 
 ## Live MCP URL
-The server is deployed at: https://learn-mcp-step-02.<account>.workers.dev/mcp
+https://learn-mcp-step-02.sas4211.workers.dev/mcp
 
 ## How to run locally
 ```bash
