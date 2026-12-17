@@ -1,0 +1,33 @@
+{
+  "name": "learn-mcp-step-06",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev",
+    "test": "vitest run",
+    "typecheck": "cf workers types && tsc --noEmit",
+    "build": "cf workers typecheck",
+    "deploy": "cf deploy",
+    "db:migrate": "cf d1 migrations apply a328acaa-279b-41f0-aeb6-8e5545aad8d5 --local"
+  },
+  "dependencies": {
+    "@cloudflare/agents": "^0.0.16",
+    "@cloudflare/workers-oauth-provider": "^1.0.0",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@neondatabase/serverless": "^1.2.2",
+    "agents": "^0.0.75",
+    "pg": "^8.13.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^2.0.0",
+    "@cloudflare/vitest-plugin": "^1.12.1",
+    "@types/node": "20.19.43",
+    "@types/pg": "^8.11.10",
+    "cf": "^1.1.0",
+    "typescript": "^5.5.0",
+    "vite": "^8.4.2",
+    "vitest": "4.1.12"
+  }
+}
