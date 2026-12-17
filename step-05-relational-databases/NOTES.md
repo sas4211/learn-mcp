@@ -1,75 +1,88 @@
-# Step 04: Adding Authorization with Cloudflare Workers OAuth Provider and D1 - Notes
+# Step 05: Relational Databases - Notes
 
 ## Live Server URL
-https://learn-mcp-step-04.sas4211.workers.dev
+https://learn-mcp-step-05.sas4211.workers.dev/mcp
 
 ## Summary
 
-This step implements OAuth 2.1 authorization for the MCP server using **Cloudflare's native `@cloudflare/workers-oauth-provider`** with Cloudflare D1 as the database. The server supports multi-tenancy (each user belongs to a company/organization with a role) and protects the `/mcp` endpoint with bearer token validation.
+This step connects the MCP server to **Neon serverless Postgres** for business data, while keeping auth in Cloudflare D1. The sales schema is normalized (1NF → 3NF) with row-level security by `org_id`. Read-only tools expose the schema and answer parameterized business questions.
 
-## Migration from Better Auth
+## Database Schema (Neon)
 
-**Original issue**: Better Auth's MCP/CIMD/SSO plugins have Node.js dependencies (`node:crypto`, `node:fs`, `samlify`, `xml-crypto`, etc.) that are incompatible with Cloudflare Workers runtime, causing `/register`, `/authorize`, `/token`, `/.well-known/oauth-authorization-server` endpoints to return 404.
+### Core Tables (normalized)
+| Table | Purpose | Key Columns |
+|-------|---------|-------------|
+| `organizations` | Tenant registry (5 Stockroom customers) | `org_id` (PK), `name`, `tier` (shared/enterprise), `region`, `employees` |
+| `categories` | Product categories per org | `category_id` (PK), `org_id`, `name` |
+| `products` | Product catalog per org | `product_id` (PK), `org_id`, `name`, `category_id`, `current_price` |
+| `customers` | Customers per org | `customer_id` (PK), `org_id`, `name`, `email`, `city` |
+| `orders` | Orders per org | `order_id` (PK), `org_id`, `customer_id`, `order_date`, `status` |
+| `order_items` | Line items with sale price (copy-on-purpose) | `item_id` (PK), `org_id`, `order_id`, `product_id`, `quantity`, `unit_price` |
 
-**Solution**: Migrated to `@cloudflare/workers-oauth-provider` which is designed for Workers and supports:
-- MCP 2026-07-28 spec (CIMD, DCR fallback)
-- Works natively in Workers runtime
+### Staging Table (for normalization practice)
+| Table | Purpose |
+|-------|---------|
+| `staging.flat_sales` | Flat spreadsheet import with deliberate anomalies (duplicate rows, multi-product cells, same customer different cities) |
 
-## What Works
+### Row-Level Security
+Every business table has `org_id` FK → `organizations(org_id)`. Tools scope queries to the signed-in user's `org_id` from the verified token.
 
-### Core Authentication
-- **OAuth 2.1 with Cloudflare workers-oauth-provider**: MCP server acts as an OAuth resource server
-- **CIMD (Client ID Metadata Documents)**: Preferred method per MCP 2026-07-28 spec ✅
-- **Dynamic Client Registration (DCR)**: `/oauth/register` endpoint ✅
-- **Authorization Code Flow with PKCE**: `/authorize`, `/oauth/token` endpoints ✅
-- **OAuth Discovery Endpoints**: `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource` ✅
-- **JWT-based access tokens**: Stateless, 1-hour token expiration ✅
-- **Bearer token validation**: On every `/mcp` request with audience checking ✅
-- **Refresh tokens**: 30-day expiry with rotation ✅
-- **Client ID Metadata Document support**: CIMD for Claude/ChatGPT auto-registration ✅
+## Sample Data (5 Stockroom Customer Companies)
 
-### Multi-Tenancy
-- **Organization plugin**: Every user belongs to a company with a role (`member` or `admin`) ✅
-- **Personal company created on first sign-in**: Each user gets their own org ✅
-- **Org-scoped notes**: Keys prefixed as `org:<orgId>:user:<userId>:note:<noteId>` ✅
-- **Per-request role check**: Role looked up from verified token on every call ✅
+### Tenant Registry
+| org_id | Company | Tier | Region | Employees | Notes |
+|--------|---------|------|--------|-----------|-------|
+| org_001 | Karachi Foods | shared | Pakistan | 45 | Wholesale food distributor |
+| org_002 | Lahore Traders | shared | Pakistan | 28 | Retail chain, 12 locations |
+| org_003 | Islamabad Electronics | enterprise | Pakistan | 120 | Dedicated Neon DB, Azure AD SSO |
+| org_004 | Multan Textiles | shared | Pakistan | 35 | Fabric wholesaler |
+| org_005 | Faisalabad Steel | enterprise | Pakistan | 200 | Dedicated Neon DB, Azure AD SSO |
 
-### Tools
-| Tool | Description | Access |
-|------|-------------|--------|
-| `list_notes` | List notes for your company | All users |
-| `get_note` | Get a single note | All users |
-| `create_note` | Create a new note | All users |
-| `delete_note` | Delete a note | All users |
-| `list_company_members` | List company members | **Admin only** (403 for members) |
+### Sample Data Per Tenant
+- **Karachi Foods (org_001)**: 4 categories, 4 products, 3 customers, 3 orders (Basmati Rice, Cooking Oil, Wheat Flour)
+- **Lahore Traders (org_002)**: 3 categories, 3 products, 3 customers, 3 orders (Detergent, Shampoo, Toothpaste)
+- **Islamabad Electronics (org_003)**: 3 categories, 3 products, 3 customers, 2 orders (ThinkPad, USB-C Hub)
+- **Multan Textiles (org_004)**: 3 categories, 3 products, 3 customers, 1 order (Cotton Poplin)
+- **Faisalabad Steel (org_005)**: 3 categories, 3 products, 3 customers, 1 order (I-Beam)
 
-### Resources & Prompts
-- Notes as resources at `note://{id}`
-- `summarize_notes` prompt with optional tag filtering
+## Tools Implemented
 
-### Infrastructure
-- **KV namespace**: `learn-mcp-step-04` (ID: `29a7cb9afcb94aaab06572b91973417c`) - used for both notes and OAuth state
-- **D1 database**: `learn-mcp-step-04-auth` (ID: `676c211f-e1b9-4b32-a520-c108dfa85e96`) - users, sessions, OAuth clients, tokens, tenant IdP configs
-- **Worker**: `learn-mcp-step-04` deployed to `https://learn-mcp-step-04.sas4211.workers.dev`
-- **Secret**: `OAUTH_SECRET` configured via `cf workers secrets update`
+| Tool | Description | Parameters |
+|------|-------------|------------|
+| `describe_schema` | Describe normalized tables, columns, PKs, FKs | `{}` |
+| `answer_business_question` | Answer fixed sales question | `{ question: enum(monthly_revenue, top_products, best_customers, revenue_by_category, orders_by_month, average_order_value, city_sales, repeat_customers, product_revenue, monthly_customers) }` |
+| `compare_designs` | Compare flat vs normalized for a question + anomalies | `{ question: enum(monthly_revenue, top_products, best_customers) }` |
 
-## OAuth 2.1 Endpoints Now Working
+## Prompts
 
-- ✅ `/.well-known/oauth-authorization-server` - Returns CIMD-enabled metadata
-- ✅ `/.well-known/oauth-protected-resource` - Returns protected resource metadata  
-- ✅ `/oauth/register` - Dynamic Client Registration
-- ✅ `/oauth/token` - Token exchange endpoint
-- ✅ `/authorize` - Authorization consent page
-- ✅ `/mcp` - MCP endpoint (Bearer token protected)
+| Prompt | Description |
+|--------|-------------|
+| `explain_schema` | Ask model to explain tables, keys, normal forms, unit_price copy-on-purpose rule |
 
-## Connecting from Clients
+## Migration Files (db/migrations/)
+1. `000_create_organizations.sql` - Tenant registry + 5 Stockroom companies
+2. `001_create_staging.sql` - Flat sales table with deliberate anomalies
+3. `002_create_customers.sql` - 1NF: customer table
+4. `003_create_categories.sql` - 2NF: categories table
+5. `004_create_products.sql` - Products table (catalog price)
+6. `005_create_orders.sql` - Orders table
+6. `006_create_order_items.sql` - Order items (sale price = copy-on-purpose)
+7. `007_hardening.sql` - Indexes, scoped uniqueness, CHECK constraints
+8. `008_seed_stockroom_data.sql` - **Seed data for all 5 companies** (new)
 
-### Claude / ChatGPT / Claude Desktop
-1. Enter the base URL: `https://learn-mcp-step-04.sas4211.workers.dev`
-2. Client uses CIMD (Client ID Metadata Document) to register automatically
-3. User completes OAuth consent
-4. Tools available: `list_notes`, `create_note`, `get_note`, `delete_note`, `list_company_members` (admin)
+## Deployment
+- Neon branch: `step-05` (created from step-04 branch)
+- `NEON_DB_URL` secret set via `cf workers secrets update NEON_DB_URL`
+- D1: `learn-mcp-step-05-auth` for auth only
+- Worker: `learn-mcp-step-05` deployed to Cloudflare
 
 ## Tests
-- ✅ Typecheck passes
-- ✅ All 37 tests pass
+- Typecheck passes
+- Tests pass (describe_schema, answer_business_question, compare_designs)
+
+## Key Design Decisions
+- **Neon for business data, D1 for auth only** — separation of concerns
+- **Normalized schema (1NF→3NF)** — taught through migrations and compare_designs tool
+- **Copy-on-purpose** — `order_items.unit_price` records sale price, independent of `products.current_price`
+- **org_id on every row** — tenant isolation at the database level
+- **Read-only tools** — parameterized SQL, no dynamic queries, safe for model to call

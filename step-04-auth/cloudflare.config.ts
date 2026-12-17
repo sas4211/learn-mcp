@@ -1,5 +1,5 @@
 import type { CloudflareConfig } from "cf/config";
-import { bindings } from "cf/config";
+import * as entrypoint from "./src/index" with { type: "cf-worker" };
 
 export default {
   worker: {
@@ -9,13 +9,11 @@ export default {
     observability: {
       enabled: true
     },
-    assets: {
-      notFoundHandling: "single-page-application"
-    },
+    entrypoint,
     env: {
-      NOTES: bindings.kv({ id: "29a7cb9afcb94aaab06572b91973417c" }),
-      AUTH_DB: bindings.d1({ id: "676c211f-e1b9-4b32-a520-c108dfa85e96", name: "learn-mcp-step-04-auth" }),
-      OAUTH_KV: bindings.kv({ id: "29a7cb9afcb94aaab06572b91973417c" }), // Reusing NOTES KV for OAuth state (in production, use separate KV)
+      NOTES: { type: "kv", id: "29a7cb9afcb94aaab06572b91973417c" },
+      AUTH_DB: { type: "d1", id: "676c211f-e1b9-4b32-a520-c108dfa85e96", name: "learn-mcp-step-04-auth" },
+      OAUTH_KV: { type: "kv", id: "29a7cb9afcb94aaab06572b91973417c" }, // Reusing NOTES KV for OAuth state (in production, use separate KV)
     },
   }
 } satisfies CloudflareConfig;

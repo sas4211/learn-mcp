@@ -1,5 +1,5 @@
 import type { CloudflareConfig } from "cf/config";
-import { bindings } from "cf/config";
+import * as entrypoint from "./src/index" with { type: "cf-worker" };
 
 export default {
   worker: {
@@ -8,11 +8,9 @@ export default {
     observability: {
       enabled: true
     },
-    assets: {
-      notFoundHandling: "single-page-application"
-    },
+    entrypoint,
     env: {
-      NOTES: bindings.kv({ id: "bad2ec3a268c411fb894de6b7de2a019" }),
+      NOTES: { type: "kv", id: "bad2ec3a268c411fb894de6b7de2a019" },
     },
   }
 } satisfies CloudflareConfig;

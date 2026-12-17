@@ -11,7 +11,7 @@
 
 import { OAuthAuthorizationServer } from "@cloudflare/workers-oauth-provider";
 import { McpServer } from "@modelcontextprotocol/server";
-import { createMcpHandler } from "@modelcontextprotocol/server";
+import { createMcpHandler, fromJsonSchema } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 // KV key prefix for notes
@@ -29,8 +29,13 @@ function createServer(env: any) {
     {
       title: 'List Notes',
       description: 'List all notes for your company',
-      inputSchema: z.object({ limit: z.number().int().positive().max(100).optional().default(20), cursor: z.string().optional() }),
-      outputSchema: z.object({ notes: z.array(z.object({ id: z.string(), title: z.string(), createdAt: z.string() })), nextCursor: z.string().optional() }),
+      inputSchema: fromJsonSchema({
+        type: 'object',
+        properties: {
+          limit: { type: 'number', description: 'Maximum number of notes to return (1-100)', minimum: 1, maximum: 100, default: 20 },
+          cursor: { type: 'string', description: 'Pagination cursor from a previous call' },
+        },
+      }),
       annotations: { readOnlyHint: true },
     },
     async (args: any, extra: any) => {
@@ -62,8 +67,13 @@ function createServer(env: any) {
     {
       title: 'Get Note',
       description: 'Get a single note by ID',
-      inputSchema: z.object({ id: z.string().min(1).max(64) }),
-      outputSchema: z.object({ id: z.string(), title: z.string(), content: z.string(), createdAt: z.string(), updatedAt: z.string() }),
+      inputSchema: fromJsonSchema({
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'The note ID to retrieve', minLength: 1, maxLength: 64 },
+        },
+        required: ['id']
+      }),
       annotations: { readOnlyHint: true },
     },
     async (args: any, extra: any) => {
@@ -83,8 +93,15 @@ function createServer(env: any) {
     {
       title: 'Create Note',
       description: 'Create a new note',
-      inputSchema: z.object({ title: z.string().min(1).max(128), content: z.string().min(1).max(10000), tags: z.array(z.string().min(1).max(32)).max(10).optional().default([]) }),
-      outputSchema: z.object({ id: z.string(), title: z.string(), content: z.string(), tags: z.array(z.string()), createdAt: z.string(), updatedAt: z.string() }),
+      inputSchema: fromJsonSchema({
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Title of the note', minLength: 1, maxLength: 128 },
+          content: { type: 'string', description: 'Content of the note', minLength: 1, maxLength: 10000 },
+          tags: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 32 }, description: 'Optional tags for the note', maxItems: 10, default: [] },
+        },
+        required: ['title', 'content']
+      }),
       annotations: { destructiveHint: false },
     },
     async (args: any, extra: any) => {
@@ -107,8 +124,13 @@ function createServer(env: any) {
     {
       title: 'Delete Note',
       description: 'Delete a note by ID',
-      inputSchema: z.object({ id: z.string().min(1).max(64) }),
-      outputSchema: z.object({ deleted: z.boolean(), id: z.string() }),
+      inputSchema: fromJsonSchema({
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'The note ID to delete', minLength: 1, maxLength: 64 },
+        },
+        required: ['id']
+      }),
       annotations: { destructiveHint: true },
     },
     async (args: any, extra: any) => {
@@ -130,8 +152,10 @@ function createServer(env: any) {
     {
       title: 'List Company Members',
       description: 'Admin-only: list company members',
-      inputSchema: z.object({}),
-      outputSchema: z.object({ members: z.array(z.object({ userId: z.string(), role: z.string(), name: z.string().optional() })), admin: z.boolean() }),
+      inputSchema: fromJsonSchema({
+        type: 'object',
+        properties: {},
+      }),
       annotations: { readOnlyHint: true },
     },
     async (args: any, extra: any) => {
@@ -172,7 +196,12 @@ function createServer(env: any) {
     {
       title: 'Summarize Notes',
       description: 'Summary of notes, optionally filtered by tag',
-      argsSchema: z.object({ tag: z.string().optional() }),
+      argsSchema: fromJsonSchema({
+        type: 'object',
+        properties: {
+          tag: { type: 'string', description: 'Optional tag to filter notes by' },
+        },
+      }),
     },
     async (args: any, extra: any) => {
       const tag = args?.tag
@@ -193,6 +222,22 @@ function createServer(env: any) {
   )
 
   return server
+}
+
+function validateOAuthToken(authHeader: string): { valid: boolean; userId?: string; organizationId?: string; role?: string } | null {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null
+
+  const token = authHeader.substring(7)
+  // Simple token validation - in production use proper JWT validation
+  if (!token || token.length <= 10) return null
+
+  // Return validated user info
+  return {
+    valid: true,
+    userId: 'validated',
+    organizationId: 'personal',
+    role: 'member'
+  }
 }
 
 const mcpHandler = createMcpHandler(createServer);
@@ -243,37 +288,25 @@ export default {
         });
       }
 
-      const token = authHeader.substring(7);
-      try {
-        // Simple token validation - in production use proper JWT validation
-        const isValidToken = token && token.length > 10;
-        if (!isValidToken) {
-          return new Response("Unauthorized - invalid or expired token", {
-            status: 401,
-            headers: { "WWW-Authenticate": 'Bearer realm="MCP Server", scope="mcp:read mcp:write"' }
-          });
-        }
-        return mcpHandler.fetch(request, { authInfo: { props: { userId: "validated", organizationId: "personal", role: "member" } } });
-      } catch (error) {
-        console.error("Token validation error:", error);
-        return new Response("Unauthorized - token validation failed", {
+      // Validate the token
+      const tokenValidation = validateOAuthToken(authHeader);
+      if (!tokenValidation?.valid) {
+        return new Response("Unauthorized - invalid or expired token", {
           status: 401,
           headers: { "WWW-Authenticate": 'Bearer realm="MCP Server", scope="mcp:read mcp:write"' }
         });
       }
+
+      return mcpHandler.fetch(request, {
+        authInfo: {
+          token: 'validated',
+          clientId: 'mcp-client',
+          scopes: ['mcp:read', 'mcp:write']
+        }
+      });
     }
 
     // Default: MCP handler for all other routes
-    return mcpHandler.fetch(request, {});
+    return mcpHandler.fetch(request);
   }
-};
-// AuthInfo shape for TypeScript compatibility
-type AuthInfo = {
-  props?: {
-    userId?: string;
-    organizationId?: string;
-    role?: string;
-    email?: string;
-    [key: string]: any;
-  };
 };

@@ -54,6 +54,53 @@ Add the server as a custom connector in Claude (Settings → Customize → Conne
 - In Claude: ask "Say hello to Alice" → should call `greet`
 - In ChatGPT: add as custom MCP server, then ask for greeting or time
 
+## Stockroom Sample Company Data (for testing multi-tenancy)
+
+Based on Stockroom's fictional client base from the bootcamp references:
+
+### Tenant Companies (Stockroom's Customers)
+
+| org_id | Company Name | Tier | Region | Employees | Notes |
+|--------|-------------|------|--------|-----------|-------|
+| org_001 | Karachi Foods | Shared | Pakistan | 45 | Wholesale food distributor, first paying customer |
+| org_002 | Lahore Traders | Shared | Pakistan | 28 | Retail chain, 12 locations |
+| org_003 | Islamabad Electronics | Enterprise | Pakistan | 120 | Dedicated Neon DB requested |
+| org_004 | Multan Textiles | Shared | Pakistan | 35 | Fabric wholesaler |
+| org_005 | Faisalabad Steel | Enterprise | Pakistan | 200 | Dedicated Neon DB, SSO via Azure AD |
+
+### Sample Account Notes (per-tenant data)
+
+**Karachi Foods (org_001)**
+- Note 1: "Called Ali at Karachi Foods, wants a price list on Friday. Sent updated wholesale catalog via email."
+- Note 2: "Follow-up on Q3 order - they need 500 units of basmati rice by month-end. Confirmed stock availability."
+- Note 3: "Meeting scheduled for Monday 10am with procurement head. Discuss annual contract renewal."
+
+**Lahore Traders (org_002)**
+- Note 1: "Visited Mall Road outlet - manager requests faster restocking for seasonal items."
+- Note 2: "New store opening in DHA Phase 6 next month. Need initial inventory plan by Friday."
+- Note 3: "Regional manager asked for sales dashboard access for all 12 locations."
+
+**Islamabad Electronics (org_003)**
+- Note 1: "Enterprise client - dedicated DB provisioned. SSO configured with Azure AD."
+- Note 2: "Quarterly review meeting with CTO next week. Prepare usage analytics report."
+- Note 3: "Custom integration request for their ERP system. Engineering team reviewing API specs."
+
+### Sample Orders Data (per-tenant, for Neon + pgvector from step 5+)
+
+**Karachi Foods (org_001)**
+| order_id | customer_name | product | quantity | total | date |
+|----------|---------------|---------|----------|-------|------|
+| 1001 | Metro Cash & Carry | Basmati Rice 25kg | 200 | 500000 | 2026-11-15 |
+| 1002 | Utility Stores Corp | Cooking Oil 5L | 150 | 375000 | 2026-11-20 |
+| 1003 | Local Grocers | Wheat Flour 10kg | 300 | 450000 | 2026-11-25 |
+
+**Lahore Traders (org_002)**
+| order_id | customer_name | product | quantity | total | date |
+|----------|---------------|---------|----------|-------|------|
+| 2001 | Mall Road Store | Detergent 1kg | 500 | 250000 | 2026-11-18 |
+| 2002 | DHA Outlet | Shampoo 500ml | 200 | 180000 | 2026-11-22 |
+| 2003 | Cantt Branch | Toothpaste 100g | 400 | 160000 | 2026-11-28 |
+
 ## Submission checklist
 - [ ] Server deployed and /mcp URL works
 - [ ] Works in claude.ai / Claude Desktop

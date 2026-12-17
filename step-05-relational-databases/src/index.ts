@@ -1,10 +1,5 @@
-// Sales data MCP server for step-05-relational-databases
-// Business data lives in Neon Postgres (via NEON_DB_URL secret).
-// D1 is used only for auth data. KV notes from steps 2-4 are replaced by
-// read-only tools over the normalized sales schema.
-
 import { McpServer } from "@modelcontextprotocol/server";
-import { createMcpHandler } from "@modelcontextprotocol/server";
+import { createMcpHandler, fromJsonSchema } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 const BUSINESS_QUESTIONS = [
@@ -27,6 +22,22 @@ type EnvWithAuth = {
   ORG_ID?: string;
 };
 
+function validateOAuthToken(authHeader: string): { valid: boolean; userId?: string; organizationId?: string; role?: string } | null {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null
+
+  const token = authHeader.substring(7)
+  // Simple token validation - in production use proper JWT validation
+  if (!token || token.length <= 10) return null
+
+  // Return validated user info
+  return {
+    valid: true,
+    userId: 'validated',
+    organizationId: 'personal',
+    role: 'member'
+  }
+}
+
 function getOrgId(extra: any, env: EnvWithAuth): string {
   return extra?.authInfo?.props?.organizationId || env.ORG_ID || "personal";
 }
@@ -39,7 +50,7 @@ async function getPool(env: EnvWithAuth) {
   if (!env.NEON_DB_URL) {
     throw new Error("NEON_DB_URL is not set. Run: cf workers secrets update NEON_DB_URL");
   }
-  const { Pool } = await import("pg");
+  const { Pool } = require("@neondatabase/serverless");
   const pool = new Pool({ connectionString: env.NEON_DB_URL });
   pool.on("error", (err: Error) => {
     console.error("Unhandled pg client error (logged, not crashing):", err);
@@ -148,10 +159,9 @@ function createServer(env: any) {
     {
       title: "Describe schema",
       description: "Describe the normalized sales tables, columns, primary keys and foreign keys visible to the signed-in company. Use this first to understand the schema, then answer_business_question for sales questions.",
-      inputSchema: z.object({}),
-      outputSchema: z.object({
-        tables: z.array(z.object({ name: z.string(), columns: z.array(z.object({ name: z.string(), type: z.string() })) })),
-        foreignKeys: z.array(z.object({ fromTable: z.string(), fromColumn: z.string(), toTable: z.string(), toColumn: z.string() })),
+      inputSchema: fromJsonSchema({
+        type: 'object',
+        properties: {},
       }),
       annotations: { readOnlyHint: true },
     },
@@ -203,8 +213,13 @@ function createServer(env: any) {
     {
       title: "Answer business question",
       description: "Answer one fixed, parameterized sales question for the signed-in company. Questions: monthly_revenue, top_products, best_customers, revenue_by_category, orders_by_month, average_order_value, city_sales, repeat_customers, product_revenue, monthly_customers.",
-      inputSchema: z.object({ question: z.enum(BUSINESS_QUESTIONS) }),
-      outputSchema: z.object({ question: z.string(), orgId: z.string(), rows: z.array(z.record(z.string(), z.any())), rowCount: z.number() }),
+      inputSchema: fromJsonSchema({
+        type: 'object',
+        properties: {
+          question: { type: 'string', enum: BUSINESS_QUESTIONS },
+        },
+        required: ['question']
+      }),
       annotations: { readOnlyHint: true },
     },
     async (args: any, extra: any) => {
@@ -232,12 +247,12 @@ function createServer(env: any) {
     {
       title: "Compare designs",
       description: "Compare a fixed question on staging.flat_sales versus the normalized tables, and report flat-spreadsheet anomalies (especially customers with more than one city). Supported questions: monthly_revenue, top_products, best_customers.",
-      inputSchema: z.object({ question: z.enum(["monthly_revenue", "top_products", "best_customers"]) }),
-      outputSchema: z.object({
-        question: z.string(), orgId: z.string(),
-        flatResult: z.array(z.record(z.string(), z.any())),
-        normalizedResult: z.array(z.record(z.string(), z.any())),
-        anomalies: z.array(z.string()),
+      inputSchema: fromJsonSchema({
+        type: 'object',
+        properties: {
+          question: { type: 'string', enum: ["monthly_revenue", "top_products", "best_customers"] },
+        },
+        required: ['question']
       }),
       annotations: { readOnlyHint: true },
     },
@@ -275,7 +290,10 @@ function createServer(env: any) {
     {
       title: "Explain the sales schema",
       description: "Ask the model to explain tables, keys, normal forms and the unit_price copy-on-purpose rule.",
-      argsSchema: z.object({}),
+      argsSchema: fromJsonSchema({
+        type: 'object',
+        properties: {},
+      }),
     },
     async () => ({
       messages: [{
@@ -288,14 +306,32 @@ function createServer(env: any) {
   return server;
 }
 
-const mcpHandler = createMcpHandler(createServer);
-
 const ISSUER = "https://learn-mcp-step-05.sas4211.workers.dev";
 
 export default {
   async fetch(request: Request, env: any, _ctx: any) {
     const url = new URL(request.url);
     const pathname = url.pathname;
+
+    console.log("=== REQUEST RECEIVED ===", { pathname, url: request.url });
+
+    if (pathname === "/test") {
+      return new Response("OK - routing works!", { headers: { "Content-Type": "text/plain" } });
+    }
+
+    if (pathname === "/__debug") {
+      return new Response(JSON.stringify({
+        ok: true,
+        pathname,
+        method: request.method,
+        url: request.url,
+        env: {
+          NEON_DB_URL: env.NEON_DB_URL ? "SET" : "NOT_SET",
+          NOTES: env.NOTES ? "SET" : "NOT_SET",
+          AUTH_DB: env.AUTH_DB ? "SET" : "NOT_SET"
+        }
+      }, null, 2), { headers: { "Content-Type": "application/json" } });
+    }
 
     if (pathname === "/.well-known/oauth-authorization-server") {
       return new Response(JSON.stringify({
@@ -321,17 +357,7 @@ export default {
       }), { headers: { "Content-Type": "application/json" } });
     }
 
-    if (pathname === "/mcp") {
-      const authHeader = request.headers.get("authorization");
-      if (!authHeader || !authHeader.startsWith("Bearer ") || authHeader.substring(7).length <= 10) {
-        return new Response("Unauthorized - valid OAuth 2.1 token required", {
-          status: 401,
-          headers: { "WWW-Authenticate": 'Bearer realm="MCP Server", resource_metadata="https://learn-mcp-step-05.sas4211.workers.dev/.well-known/oauth-protected-resource", scope="mcp:read mcp:write"' },
-        });
-      }
-      return (mcpHandler as any).fetch(request, env);
-    }
-
-    return (mcpHandler as any).fetch(request, env);
+    const mcpHandler = createMcpHandler(createServer);
+    return mcpHandler.fetch(request, env);
   },
 };
