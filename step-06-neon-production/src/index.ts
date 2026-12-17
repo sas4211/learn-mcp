@@ -95,7 +95,7 @@ async function forTenant<T>(
     await client.query("BEGIN");
     // SET LOCAL makes this setting last only for the current transaction
     // The 'true' as third arg makes current_setting return NULL if not set (fail closed)
-    await client.query("SET LOCAL app.tenant_id = $1", [orgId]);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [orgId]);
     const result = await fn(client);
     await client.query("COMMIT");
     return result;
@@ -197,7 +197,7 @@ const COMPARE_SQL: Record<string, { flat: string; normalized: string }> = {
   },
 };
 
-function createServer(env: any) {
+function createServer(mcpArgs: any, env: any) {
   const server = new McpServer({
     name: "learn-mcp-step-06",
     version: "2026-07-28",
@@ -713,7 +713,7 @@ export default {
       }), { headers: { "Content-Type": "application/json" } });
     }
 
-    const mcpHandler = createMcpHandler(createServer);
+    const mcpHandler = createMcpHandler((mcpArgs) => createServer(mcpArgs, env));
     return mcpHandler.fetch(request, env);
   },
 };
